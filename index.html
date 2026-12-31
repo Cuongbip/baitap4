@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mô phỏng ô tô kết nối mạng</title>
+<style>
+body{font-family:Arial,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px}
+h1{color:#7dd3fc} .card{background:#1e293b;border-radius:14px;padding:18px;margin:16px 0}
+button,select{padding:10px 14px;border-radius:8px;border:0;margin:4px;font-size:15px}
+button{background:#0284c7;color:white;cursor:pointer} button:hover{background:#0369a1}
+.nodes{display:flex;gap:16px;flex-wrap:wrap}
+.node{flex:1;min-width:180px;background:#334155;border:2px solid #475569;border-radius:14px;padding:16px;text-align:center}
+.node.active{border-color:#facc15;background:#3f3a1e}
+.car{font-size:34px} pre{white-space:pre-wrap;background:#020617;padding:16px;border-radius:10px;line-height:1.55}
+table{border-collapse:collapse} td,th{border:1px solid #475569;padding:8px 14px}
+</style></head><body>
+<h1>🚗 Mô phỏng hệ thống quản lý ô tô kết nối mạng</h1>
+<p>Nguyễn Mạnh Cường — MSSV: 24100760 | 4 nút mạng: 3, 9, 17, 25</p>
+<div class="card"><div class="nodes" id="nodes"></div></div>
+<div class="card">
+<label>Ô tô: <select id="car"></select></label>
+<label>Di chuyển tới nút: <select id="dest"><option>3</option><option>9</option><option>17</option><option>25</option></select></label>
+<button onclick="move()">Di chuyển</button>
+<button onclick="demo()">Chạy demo CAR001: 3 → 9 → 17 → 25</button>
+<button onclick="reset()">Đặt lại</button>
+</div>
+<div class="card">
+<button onclick="search('broadcast')">Broadcast</button>
+<button onclick="search('multicast')">Multicast</button>
+<button onclick="search('forwarding')">Forwarding Pointers</button>
+<button onclick="search('home')">Home-based</button>
+<button onclick="search('chord')">DHT - Chord</button>
+<button onclick="search('hierarchical')">Hierarchical</button>
+<button onclick="compare()"><b>So sánh tất cả</b></button>
+<pre id="out">Chọn ô tô, di chuyển, rồi bấm một phương pháp tìm kiếm.</pre>
+<div id="table"></div>
+</div>
+<script>
+const NODES=[3,9,17,25];
+let cars, forwarding;
+function hashKey(id){ // mo phong khoa 5 bit, CAR001 -> 0 nhu ban Python
+  const known={CAR001:0,CAR002:22,CAR003:26,CAR004:12};
+  if(id in known) return known[id];
+  let h=0; for(const c of id) h=(h*31+c.charCodeAt(0))%32; return h;
+}
+function successor(k){ for(const n of NODES) if(n>=k) return n; return NODES[0]; }
+function reset(){
+  cars={
+    CAR001:{plate:'30A-10001',home:3,current:3,history:[3]},
+    CAR002:{plate:'30A-10002',home:9,current:9,history:[9]},
+    CAR003:{plate:'30A-10003',home:17,current:17,history:[17]},
+    CAR004:{plate:'30A-10004',home:25,current:25,history:[25]}
+  };
+  forwarding={};
+  document.getElementById('car').innerHTML=Object.keys(cars).map(id=>`<option>${id}</option>`).join('');
+  render(); log('Đã đặt lại hệ thống.');
+}
+function render(){
+  document.getElementById('nodes').innerHTML=NODES.map(n=>{
+    const here=Object.entries(cars).filter(([id,c])=>c.current===n);
+    return `<div class="node ${here.length?'active':''}"><h2>Nút ${n}</h2><div>10.0.0.${n}</div>`+
+      here.map(([id,c])=>`<div class="car">🚗</div><b>${id}</b><br>${c.plate}<br>home=${c.home}, key=${hashKey(id)}`).join('')+'</div>';
+  }).join('');
+}
+function log(t){document.getElementById('out').textContent=t;}
+function selected(){return document.getElementById('car').value;}
+function moveCar(id,dest){
+  const c=cars[id], old=c.current;
+  if(old===dest) return `${id} đã ở nút ${dest}`;
+  forwarding[id+':'+old]=dest; c.current=dest; c.history.push(dest); render();
+  return `[Di chuyển] ${id}: nút ${old} → nút ${dest}, địa chỉ mới node-${dest} (10.0.0.${dest}), con trỏ ${old}→${dest}`;
+}
+function move(){log(moveCar(selected(),+document.getElementById('dest').value));}
+function demo(){reset(); log([moveCar('CAR001',9),moveCar('CAR001',17),moveCar('CAR001',25)].join('\n')); compare();}
+function regionOf(n){return [3,9].includes(n)?'Vùng A':'Vùng B';}
+function run(method,id){
+  const c=cars[id], addr=`node-${c.current} (10.0.0.${c.current})`; let steps=[],contacted=0;
+  if(method==='broadcast'){
+    for(const n of NODES){contacted++; steps.push(`Hỏi nút ${n}: ${n===c.current?'CÓ ô tô':'không có'}`); if(n===c.current)break;}
+  }else if(method==='multicast'){
+    const group=[3,9].includes(c.current)?[3,9]:[17,25];
+    for(const n of group){contacted++; steps.push(`Hỏi nút ${n} trong nhóm [${group}]: ${n===c.current?'CÓ ô tô':'không có'}`); if(n===c.current)break;}
+  }else if(method==='forwarding'){
+    let node=c.history[0];
+    while(true){contacted++; if(node===c.current){steps.push(`Nút ${node}: ô tô đang ở đây`);break;}
+      const nxt=forwarding[id+':'+node]; if(nxt===undefined){steps.push(`Nút ${node}: không có con trỏ`);break;}
+      steps.push(`Nút ${node}: con trỏ chuyển tiếp → nút ${nxt}`); node=nxt;}
+  }else if(method==='home'){
+    contacted=1; steps.push(`Hỏi nút gốc ${c.home}: ô tô đang ở nút ${c.current}`);
+    if(c.current!==c.home){contacted++; steps.push(`Liên hệ nút hiện tại ${c.current}: xác nhận ${addr}`);}
+  }else if(method==='chord'){
+    const key=hashKey(id), manager=successor(key); let i=NODES.indexOf(9);
+    steps.push(`hash(${id}) = ${key}, successor(${key}) = ${manager} (nút 9 gửi yêu cầu)`);
+    while(true){const node=NODES[i%4]; contacted++;
+      if(node===manager){steps.push(`Nút ${node} quản lý khóa ${key}: ô tô đang ở nút ${c.current}`);break;}
+      steps.push(`Nút ${node} không quản lý khóa ${key}, chuyển cho successor`); i++;}
+  }else if(method==='hierarchical'){
+    contacted=3; steps.push(`Thư mục root: ô tô thuộc ${regionOf(c.current)}`,
+      `Thư mục ${regionOf(c.current)}: ô tô ở nút lá ${c.current}`,`Nút lá ${c.current}: ${addr}`);
+  }
+  return {addr,contacted,steps};
+}
+const NAMES={broadcast:'Broadcast',multicast:'Multicast',forwarding:'Forwarding Pointers',home:'Home-based',chord:'DHT - Chord',hierarchical:'Hierarchical'};
+function search(method){
+  const id=selected(), r=run(method,id);
+  log(`[${NAMES[method]}] Tìm ${id} — liên hệ ${r.contacted} nút → ${r.addr}\n`+r.steps.map(s=>'  - '+s).join('\n'));
+}
+function compare(){
+  const id=selected(); let text=`=== SO SÁNH TÌM ${id} (lịch sử ${cars[id].history.join(' → ')}) ===\n`;
+  let rows='';
+  for(const m of Object.keys(NAMES)){const r=run(m,id);
+    text+=`\n[${NAMES[m]}] liên hệ ${r.contacted} nút → ${r.addr}\n`+r.steps.map(s=>'  - '+s).join('\n')+'\n';
+    rows+=`<tr><td>${NAMES[m]}</td><td>${r.contacted}</td></tr>`;}
+  log(text);
+  document.getElementById('table').innerHTML=`<h3>Số nút cần liên hệ</h3><table><tr><th>Phương pháp</th><th>Số nút</th></tr>${rows}</table>`;
+}
+reset();
+</script></body></html>
